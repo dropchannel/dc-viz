@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DropChannel // Topology Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:         #080b0f;
+    --panel:      #0d1117;
+    --border:     #1e2730;
+    --border-hi:  #2e4058;
+    --text:       #8ba4b8;
+    --text-hi:    #c8dce8;
+    --text-dim:   #3d5060;
+    --mono:       'Share Tech Mono', monospace;
+    --sans:       'Barlow Condensed', sans-serif;
+
+    --role-orig:  #1a6b4a;
+    --role-orig-hi: #2aaf78;
+    --role-term:  #4a3a1a;
+    --role-term-hi: #c98a2a;
+    --role-node:  #1a2e4a;
+    --role-node-hi: #3a7abf;
+
+    --occupied:   #e8a020;
+    --occupied-glow: rgba(232,160,32,0.25);
+    --empty:      #1e2730;
+    --flow:       #2aaf78;
+    --ack:        #3a7abf;
+    --offline:    #6b1a1a;
+    --offline-hi: #cc3333;
+    --stale:      #5a3a1a;
+
+    --pip-a: #2aaf78;
+    --pip-b: #3a7abf;
+
+    --edge-w: 2px;
+    --node-w: 180px;
+    --node-h: 100px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 11px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    font-family: var(--sans);
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--text-hi);
+  }
+  .logo span { color: var(--flow); }
+
+  .status-bar {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .status-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+  }
+
+  .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--text-dim);
+  }
+  .dot.live {
+    background: var(--flow);
+    box-shadow: 0 0 6px var(--flow);
+    animation: pulse-dot 2s ease-in-out infinite;
+  }
+  .dot.warn { background: var(--occupied); }
+  .dot.dead { background: var(--offline-hi); }
+
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  /* ── Main layout ── */
+  main {
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  /* ── Pipeline section ── */
+  .pipeline-section {
+    border: 1px solid var(--border);
+    background: var(--panel);
+  }
+
+  .pipeline-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    color: var(--text-dim);
+    text-transform: uppercase;
+  }
+
+  .pipeline-stripe {
+    width: 3px;
+    height: 14px;
+  }
+
+  .pipeline-body {
+    padding: 24px 20px;
+    overflow-x: auto;
+  }
+
+  /* ── Pipeline flow diagram ── */
+  .flow-row {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-width: max-content;
+  }
+
+  /* ── Participant card ── */
+  .participant {
+    width: var(--node-w);
+    min-height: var(--node-h);
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    position: relative;
+    transition: border-color 0.2s, background 0.2s;
+    flex-shrink: 0;
+  }
+
+  .participant.role-originator  { border-color: var(--role-orig); background: color-mix(in srgb, var(--role-orig) 8%, var(--panel)); }
+  .participant.role-terminator  { border-color: var(--role-term); background: color-mix(in srgb, var(--role-term) 8%, var(--panel)); }
+  .participant.role-node        { border-color: var(--role-node); background: color-mix(in srgb, var(--role-node) 8%, var(--panel)); }
+  .participant.state-offline    { border-color: var(--offline) !important; background: color-mix(in srgb, var(--offline) 12%, var(--panel)) !important; animation: offline-flicker 1.5s ease-in-out infinite; }
+  .participant.stale            { border-color: var(--stale) !important; opacity: 0.7; }
+
+  @keyframes offline-flicker {
+    0%, 100% { opacity: 1; }
+    45% { opacity: 0.5; }
+    55% { opacity: 0.5; }
+  }
+
+  .p-role-badge {
+    font-family: var(--sans);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .role-originator .p-role-badge { color: var(--role-orig-hi); }
+  .role-terminator .p-role-badge { color: var(--role-term-hi); }
+  .role-node .p-role-badge       { color: var(--role-node-hi); }
+
+  .p-id {
+    font-size: 12px;
+    color: var(--text-hi);
+    margin-bottom: 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .p-state {
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    margin-bottom: 8px;
+    color: var(--text-dim);
+  }
+  .p-state.state-awaiting_ack { color: var(--occupied); }
+  .p-state.state-send_polling { color: var(--ack); }
+  .p-state.state-reading      { color: var(--flow); }
+  .p-state.state-offline      { color: var(--offline-hi); }
+
+  /* ── Slot indicators ── */
+  .slots {
+    display: flex;
+    gap: 5px;
+    margin-top: 6px;
+  }
+
+  .slot {
+    flex: 1;
+    height: 18px;
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8px;
+    letter-spacing: 0.06em;
+    color: var(--text-dim);
+    position: relative;
+    overflow: hidden;
+    transition: background 0.15s, border-color 0.15s;
+  }
+
+  .slot.occupied {
+    background: var(--occupied-glow);
+    border-color: var(--occupied);
+    color: var(--occupied);
+    animation: slot-pulse 1.2s ease-in-out infinite;
+  }
+
+  @keyframes slot-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 var(--occupied-glow); }
+    50% { box-shadow: 0 0 8px 2px var(--occupied-glow); }
+  }
+
+  .slot-label {
+    position: absolute;
+    bottom: 2px;
+    right: 3px;
+    font-size: 7px;
+    opacity: 0.5;
+  }
+
+  /* ── Edge / channel connector ── */
+  .edge-connector {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    position: relative;
+    height: var(--node-h);
+    width: 60px;
+  }
+
+  .edge-track {
+    width: 100%;
+    height: 2px;
+    background: var(--border);
+    position: relative;
+    overflow: visible;
+  }
+
+  .edge-track.occupied {
+    background: var(--occupied);
+    box-shadow: 0 0 6px var(--occupied-glow);
+  }
+
+  /* Animated flow particle */
+  .edge-track.occupied::after {
+    content: '';
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: var(--occupied);
+    border-radius: 50%;
+    top: -3px;
+    box-shadow: 0 0 8px var(--occupied);
+    animation: flow-particle 0.8s linear infinite;
+  }
+
+  @keyframes flow-particle {
+    0%   { left: -8px; opacity: 0; }
+    10%  { opacity: 1; }
+    90%  { opacity: 1; }
+    100% { left: calc(100% + 8px); opacity: 0; }
+  }
+
+  .edge-arrow {
+    position: absolute;
+    right: -1px;
+    width: 0;
+    height: 0;
+    border-top: 5px solid transparent;
+    border-bottom: 5px solid transparent;
+    border-left: 7px solid var(--border);
+  }
+
+  .edge-track.occupied ~ .edge-arrow {
+    border-left-color: var(--occupied);
+  }
+
+  .edge-channel-id {
+    position: absolute;
+    top: -18px;
+    left: 0;
+    width: 100%;
+    font-size: 8px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    letter-spacing: 0.04em;
+    text-align: center;
+  }
+
+  /* ── ACK cascade indicator on edge ── */
+  .edge-track.ack-flowing::before {
+    content: '';
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    background: var(--ack);
+    border-radius: 50%;
+    top: -3px;
+    box-shadow: 0 0 8px rgba(58,122,191,0.6);
+    animation: ack-particle 0.8s linear infinite reverse;
+  }
+
+  /* ── Detail panel ── */
+  #detail-panel {
+    position: fixed;
+    top: 52px;
+    right: 0;
+    width: 280px;
+    height: calc(100vh - 52px);
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    padding: 16px;
+    overflow-y: auto;
+    transform: translateX(100%);
+    transition: transform 0.2s ease;
+    z-index: 50;
+  }
+
+  #detail-panel.open {
+    transform: translateX(0);
+  }
+
+  .detail-title {
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-hi);
+    margin-bottom: 14px;
+    letter-spacing: 0.08em;
+  }
+
+  .detail-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+  }
+
+  .detail-key {
+    color: var(--text-dim);
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .detail-val {
+    color: var(--text-hi);
+    font-size: 10px;
+    text-align: right;
+    word-break: break-all;
+  }
+
+  .detail-close {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    cursor: pointer;
+    padding: 2px 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+  }
+  .detail-close:hover { border-color: var(--text-dim); color: var(--text-hi); }
+
+  /* ── Stats bar ── */
+  .stats-bar {
+    display: flex;
+    gap: 1px;
+    border: 1px solid var(--border);
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .stat-cell {
+    flex: 1;
+    background: var(--panel);
+    padding: 8px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .stat-label {
+    font-size: 9px;
+    color: var(--text-dim);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-family: var(--sans);
+    font-weight: 600;
+  }
+
+  .stat-value {
+    font-size: 22px;
+    font-family: var(--sans);
+    font-weight: 700;
+    color: var(--text-hi);
+    line-height: 1;
+  }
+
+  .stat-value.green { color: var(--flow); }
+  .stat-value.yellow { color: var(--occupied); }
+  .stat-value.red { color: var(--offline-hi); }
+
+  /* ── Legend ── */
+  .legend {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 9px;
+    color: var(--text-dim);
+    letter-spacing: 0.06em;
+  }
+
+  .legend-swatch {
+    width: 10px; height: 10px;
+    border: 1px solid;
+    flex-shrink: 0;
+  }
+
+  /* ── Scanline texture overlay ── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.03) 2px,
+      rgba(0,0,0,0.03) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── Empty state ── */
+  .empty-state {
+    text-align: center;
+    padding: 40px;
+    color: var(--text-dim);
+    font-family: var(--sans);
+    font-size: 14px;
+    letter-spacing: 0.08em;
+  }
+
+  .empty-state code {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text);
+    display: block;
+    margin-top: 12px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  /* ── Connection status ── */
+  #conn-status {
+    font-size: 9px;
+    color: var(--text-dim);
+    letter-spacing: 0.08em;
+  }
+
+  /* ── Tooltip ── */
+  .participant { cursor: pointer; }
+  .participant:hover { filter: brightness(1.2); }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border-hi); }
+
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">DROP<span>CHANNEL</span> // TOPOLOGY MONITOR</div>
+  <div class="status-bar">
+    <div class="status-pill">
+      <div class="dot live" id="live-dot"></div>
+      <span id="conn-status">CONNECTING</span>
+    </div>
+    <div class="status-pill">
+      <div class="dot" id="part-dot"></div>
+      <span id="part-count">0 PARTICIPANTS</span>
+    </div>
+    <div class="status-pill" id="warn-pill" style="display:none">
+      <div class="dot warn"></div>
+      <span id="warn-count">0 STALLED</span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <!-- Stats bar -->
+  <div class="stats-bar" id="stats-bar">
+    <div class="stat-cell">
+      <div class="stat-label">Pipelines</div>
+      <div class="stat-value" id="stat-pipelines">—</div>
+    </div>
+    <div class="stat-cell">
+      <div class="stat-label">Participants</div>
+      <div class="stat-value" id="stat-participants">—</div>
+    </div>
+    <div class="stat-cell">
+      <div class="stat-label">Slots Occupied</div>
+      <div class="stat-value yellow" id="stat-occupied">—</div>
+    </div>
+    <div class="stat-cell">
+      <div class="stat-label">Offline</div>
+      <div class="stat-value red" id="stat-offline">—</div>
+    </div>
+    <div class="stat-cell">
+      <div class="stat-label">Active Edges</div>
+      <div class="stat-value green" id="stat-edges">—</div>
+    </div>
+  </div>
+
+  <!-- Pipeline diagrams rendered here -->
+  <div id="pipelines-container">
+    <div class="empty-state">
+      AWAITING TELEMETRY<br>
+      <code>python telemetry_mock.py --telemetry-dir ./telemetry</code>
+    </div>
+  </div>
+
+  <!-- Legend -->
+  <div class="legend">
+    <div class="legend-item">
+      <div class="legend-swatch" style="border-color:var(--role-orig-hi);background:rgba(42,175,120,0.1)"></div>
+      ORIGINATOR
+    </div>
+    <div class="legend-item">
+      <div class="legend-swatch" style="border-color:var(--role-node-hi);background:rgba(58,122,191,0.1)"></div>
+      NODE
+    </div>
+    <div class="legend-item">
+      <div class="legend-swatch" style="border-color:var(--role-term-hi);background:rgba(201,138,42,0.1)"></div>
+      TERMINATOR
+    </div>
+    <div class="legend-item">
+      <div class="legend-swatch" style="border-color:var(--occupied);background:var(--occupied-glow)"></div>
+      SLOT OCCUPIED
+    </div>
+    <div class="legend-item">
+      <div class="legend-swatch" style="border-color:var(--offline-hi);background:rgba(107,26,26,0.2)"></div>
+      OFFLINE
+    </div>
+    <div class="legend-item" style="margin-left:auto;color:var(--text-dim);font-size:9px">
+      CLICK PARTICIPANT FOR DETAILS
+    </div>
+  </div>
+
+</main>
+
+<!-- Detail panel -->
+<div id="detail-panel">
+  <div class="detail-title" id="detail-title">—</div>
+  <button class="detail-close" onclick="closeDetail()">✕ CLOSE</button>
+  <div id="detail-content"></div>
+</div>
+
+<script>
+// ────────────────────────────────────────────────────────────
+// State
+// ────────────────────────────────────────────────────────────
+let topology = null;
+let selectedId = null;
+let evtSource = null;
+let reconnectTimer = null;
+
+// ────────────────────────────────────────────────────────────
+// SSE connection
+// ────────────────────────────────────────────────────────────
+function connect() {
+  if (evtSource) evtSource.close();
+  evtSource = new EventSource('/api/stream');
+
+  evtSource.onopen = () => {
+    setConnStatus('LIVE', true);
+  };
+
+  evtSource.onmessage = (e) => {
+    try {
+      topology = JSON.parse(e.data);
+      render(topology);
+    } catch(err) {
+      console.error('parse error', err);
+    }
+  };
+
+  evtSource.onerror = () => {
+    setConnStatus('RECONNECTING...', false);
+    evtSource.close();
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 2000);
+  };
+}
+
+function setConnStatus(msg, live) {
+  document.getElementById('conn-status').textContent = msg;
+  document.getElementById('live-dot').className = 'dot ' + (live ? 'live' : 'warn');
+}
+
+// ────────────────────────────────────────────────────────────
+// Rendering
+// ────────────────────────────────────────────────────────────
+
+const PIPELINE_COLORS = [
+  { stripe: '#2aaf78', label: 'A → B' },
+  { stripe: '#3a7abf', label: 'B → A' },
+  { stripe: '#b06ab3', label: 'C → D' },
+  { stripe: '#e06c3a', label: 'D → E' },
+];
+
+function render(topo) {
+  if (!topo) return;
+
+  const nodes = topo.nodes || [];
+  const edges = topo.edges || [];
+  const pipelines = topo.pipelines || [];
+
+  // Update stats
+  const occupied = nodes.filter(n => n.recv_occupied || n.send_occupied).length;
+  const offline = nodes.filter(n => n.state === 'offline').length;
+  const activeEdges = edges.filter(e => e.occupied).length;
+  const stalled = nodes.filter(n => n.stale).length;
+
+  document.getElementById('stat-pipelines').textContent    = pipelines.length;
+  document.getElementById('stat-participants').textContent = nodes.length;
+  document.getElementById('stat-occupied').textContent     = occupied;
+  document.getElementById('stat-offline').textContent      = offline;
+  document.getElementById('stat-edges').textContent        = activeEdges;
+  document.getElementById('part-count').textContent        = nodes.length + ' PARTICIPANTS';
+  document.getElementById('part-dot').className            = 'dot ' + (nodes.length > 0 ? 'live' : '');
+
+  const warnPill = document.getElementById('warn-pill');
+  if (stalled > 0) {
+    warnPill.style.display = 'flex';
+    document.getElementById('warn-count').textContent = stalled + ' STALE';
+  } else {
+    warnPill.style.display = 'none';
+  }
+
+  // Build node map for lookup
+  const nodeMap = {};
+  nodes.forEach(n => nodeMap[n.id] = n);
+
+  // Build edge map: source_id → edge
+  const edgeBySource = {};
+  edges.forEach(e => edgeBySource[e.source] = e);
+
+  // Render pipelines
+  const container = document.getElementById('pipelines-container');
+
+  if (pipelines.length === 0) {
+    container.innerHTML = `<div class="empty-state">AWAITING TELEMETRY<br><code>python telemetry_mock.py --telemetry-dir ./telemetry</code></div>`;
+    return;
+  }
+
+  // Rebuild only if participant set changed (avoid DOM thrash)
+  const newKey = pipelines.map(p => p.pipeline_id + ':' + p.participants.join(',')).join('|');
+  if (container.dataset.topoKey !== newKey) {
+    container.innerHTML = '';
+    container.dataset.topoKey = newKey;
+
+    pipelines.forEach((pl, pi) => {
+      const color = PIPELINE_COLORS[pi % PIPELINE_COLORS.length];
+      const section = document.createElement('div');
+      section.className = 'pipeline-section';
+      section.innerHTML = `
+        <div class="pipeline-header">
+          <div class="pipeline-stripe" style="background:${color.stripe}"></div>
+          PIPELINE / <span style="color:${color.stripe}">${pl.pipeline_id.toUpperCase()}</span>
+          <span style="margin-left:auto;font-weight:300">${pl.participants.length} PARTICIPANTS</span>
+        </div>
+        <div class="pipeline-body">
+          <div class="flow-row" id="flow-${pl.pipeline_id}"></div>
+        </div>
+      `;
+      container.appendChild(section);
+    });
+  }
+
+  // Update participant cards and edges
+  pipelines.forEach((pl, pi) => {
+    const flowRow = document.getElementById('flow-' + pl.pipeline_id);
+    if (!flowRow) return;
+
+    const color = PIPELINE_COLORS[pi % PIPELINE_COLORS.length];
+    const pids = pl.participants;
+
+    // Rebuild flow row if needed
+    const rowKey = pids.join(',');
+    if (flowRow.dataset.rowKey !== rowKey) {
+      flowRow.innerHTML = '';
+      flowRow.dataset.rowKey = rowKey;
+
+      pids.forEach((pid, i) => {
+        // Participant card
+        const card = document.createElement('div');
+        card.id = 'card-' + pid;
+        card.className = 'participant';
+        card.onclick = () => openDetail(pid);
+        flowRow.appendChild(card);
+
+        // Edge connector (between participants)
+        if (i < pids.length - 1) {
+          const edgeDiv = document.createElement('div');
+          edgeDiv.className = 'edge-connector';
+          edgeDiv.id = 'edge-' + pid;
+          edgeDiv.innerHTML = `
+            <div class="edge-channel-id" id="ech-${pid}"></div>
+            <div class="edge-track" id="etrack-${pid}"></div>
+            <div class="edge-arrow" id="earrow-${pid}"></div>
+          `;
+          flowRow.appendChild(edgeDiv);
+        }
+      });
+    }
+
+    // Update card contents
+    pids.forEach((pid) => {
+      const node = nodeMap[pid];
+      if (!node) return;
+      const card = document.getElementById('card-' + pid);
+      if (!card) return;
+
+      const isOffline = node.state === 'offline';
+      const isStale = node.stale;
+
+      card.className = `participant role-${node.role} state-${node.state}` + (isStale && !isOffline ? ' stale' : '');
+
+      // Slots
+      let slotsHtml = '<div class="slots">';
+      if (node.role !== 'originator' && node.recv_channel_id) {
+        slotsHtml += `<div class="slot ${node.recv_occupied ? 'occupied' : ''}">
+          ${node.recv_occupied ? '●' : '○'}
+          <span class="slot-label">RECV</span>
+        </div>`;
+      }
+      if (node.role !== 'terminator' && node.send_channel_id) {
+        slotsHtml += `<div class="slot ${node.send_occupied ? 'occupied' : ''}">
+          ${node.send_occupied ? '●' : '○'}
+          <span class="slot-label">SEND</span>
+        </div>`;
+      }
+      slotsHtml += '</div>';
+
+      const roleLabels = { originator: 'ORIGINATOR', terminator: 'TERMINATOR', node: 'NODE' };
+
+      card.innerHTML = `
+        <div class="p-role-badge">${roleLabels[node.role] || node.role.toUpperCase()}</div>
+        <div class="p-id">${node.id}</div>
+        <div class="p-state state-${node.state}">${isOffline ? '⚠ OFFLINE' : node.state.replace(/_/g,' ').toUpperCase()}</div>
+        ${slotsHtml}
+      `;
+
+      // Update edge from this node to next
+      const edge = edgeBySource[pid];
+      const etrack = document.getElementById('etrack-' + pid);
+      const echId = document.getElementById('ech-' + pid);
+      if (etrack) {
+        etrack.className = 'edge-track' + (edge && edge.occupied ? ' occupied' : '');
+      }
+      if (echId && edge) {
+        echId.textContent = edge.channel_id;
+      }
+    });
+  });
+
+  // Refresh detail panel if open
+  if (selectedId && nodeMap[selectedId]) {
+    renderDetail(nodeMap[selectedId]);
+  }
+}
+
+// ────────────────────────────────────────────────────────────
+// Detail panel
+// ────────────────────────────────────────────────────────────
+function openDetail(pid) {
+  selectedId = pid;
+  document.getElementById('detail-panel').classList.add('open');
+  if (topology) {
+    const node = topology.nodes.find(n => n.id === pid);
+    if (node) renderDetail(node);
+  }
+}
+
+function closeDetail() {
+  selectedId = null;
+  document.getElementById('detail-panel').classList.remove('open');
+}
+
+function renderDetail(node) {
+  document.getElementById('detail-title').textContent = node.id;
+
+  const rows = [
+    ['role',         node.role],
+    ['pipeline',     node.pipeline],
+    ['state',        node.state],
+    ['recv channel', node.recv_channel_id || '—'],
+    ['send channel', node.send_channel_id || '—'],
+    ['recv occupied', node.recv_occupied !== undefined ? (node.recv_occupied ? 'YES' : 'no') : '—'],
+    ['send occupied', node.send_occupied !== undefined ? (node.send_occupied ? 'YES' : 'no') : '—'],
+    ['poll interval', node.poll_interval_ms ? node.poll_interval_ms + 'ms' : '—'],
+    ['staleness',    node.staleness_s !== undefined ? node.staleness_s + 's ago' : '—'],
+    ['last updated', node.last_updated ? node.last_updated.replace('T', ' ').replace('Z','') : '—'],
+  ];
+
+  document.getElementById('detail-content').innerHTML = rows.map(([k, v]) => `
+    <div class="detail-row">
+      <div class="detail-key">${k}</div>
+      <div class="detail-val">${v}</div>
+    </div>
+  `).join('');
+}
+
+// ────────────────────────────────────────────────────────────
+// Init
+// ────────────────────────────────────────────────────────────
+connect();
+</script>
+</body>
+</html>
