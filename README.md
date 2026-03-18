@@ -79,13 +79,13 @@ python telemetry_mock.py  --telemetry-dir ./telemetry  --tick-ms 400
 python visualizer_server.py  --telemetry-dir ./telemetry  --port 7700
 ```
 
-## Connecting to a real dropchannel-py system
+## Connecting to a real [dropchannel-py](https://github.com/dropchannel/dropchannel-py) system
 
 Add telemetry emission to each node and client:
 
 1. Give each participant a unique ID
 2. Periodically write the blob above to the shared telemetry channel
-   (using Conveyer protocol semantics — overwrite-always, single slot)
+   (using [Conveyer protocol](https://github.com/dropchannel/conveyer-protocol) semantics — overwrite-always, single slot)
 3. Point the visualizer at the same telemetry directory
 
 The mock emitter (`telemetry_mock.py`) demonstrates exactly what the
