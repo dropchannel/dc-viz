@@ -1,4 +1,4 @@
-# dropchannel-viz
+# dc-monitor
 
 Local playground visualizer for DropChannel topologies.
 
